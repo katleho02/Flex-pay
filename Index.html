@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no">
+<title>FlexPay</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="FlexPay">
+<link rel="apple-touch-icon" href="icon.svg">
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#2563eb">
+<script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://cdn.tailwindcss.com"></script>
+<script>
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('sw.js').catch(() => {});
+    });
+  }
+</script>
+</head>
+<body>
+<div id="root"></div>
+<script>
+const { useState, useEffect } = React;
+const h = React.createElement;
+
+const STARTER_PRODUCTS = [
+  { barcode: "6001087312844", name: "Coca-Cola 330ml", price: 15.99, stock: 48, category: "Beverages" },
+  { barcode: "6009511200019", name: "Albany White Bread", price: 18.50, stock: 30, category: "Bakery" },
+  { barcode: "6001240624122", name: "Parmalat Full Cream Milk 1L", price: 22.99, stock: 25, category: "Dairy" },
+  { barcode: "6001068533105", name: "Simba Chips 120g", price: 19.99, stock: 40, category: "Snacks" },
+  { barcode: "6009182212345", name: "Bananas 1kg", price: 24.99, stock: 60, category: "Fresh Produce" },
+  { barcode: "6001101034561", name: "Cadbury Dairy Milk 80g", price: 27.99, stock: 35, category: "Confectionery" }
+];
+
+function loadState(key, fallback) {
+  try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; } catch (e) { return fallback; }
+}
+
+function App() {
+  const [view, setView] = useState("selector");
+  const [customerView, setCustomerView] = useState("shop");
+  const [products, setProducts] = useState(() => loadState("fp_products", STARTER_PRODUCTS));
+  const [cart, setCart] = useState(() => loadState("fp_cart", []));
+  const [transactions, setTransactions] = useState(() => loadState("fp_transactions", []));
+  const [paymentMethod, setPaymentMethod] = useState("");
+  const [receiptCode, setReceiptCode] = useState("");
+  const [scanning, setScanning] = useState(false);
+
+  useEffect(() => localStorage.setItem("fp_products", JSON.stringify(products)), [products]);
+  useEffect(() => localStorage.setItem("fp_cart", JSON.stringify(cart)), [cart]);
+  useEffect(() => localStorage.setItem("fp_transactions", JSON.stringify(transactions)), [transactions]);
+
+  const subtotal = cart.reduce((s, i) => s + i.price * i.quantity, 0);
+  const vat = subtotal * 0.15;
+  const total = subtotal + vat;
+
+  const scanProduct = () => {
+    setScanning(true);
+    setTimeout(() => {
+      const inStock = products.filter(p => p.stock > 0);
+      if (inStock.length === 0) { setScanning(false); return; }
+      const p = inStock[Math.floor(Math.random() * inStock.length)];
+      setCart(prev => {
+        const existing = prev.find(i => i.barcode === p.barcode);
+        if (existing) return prev.map(i => i.barcode === p.barcode ? { ...i, quantity: i.quantity + 1 } : i);
+        return [...prev, { ...p, quantity: 1 }];
+      });
+      setScanning(false);
+    }, 900);
+  };
+
+  const updateQty = (barcode, qty) => {
+    if (qty <= 0) { setCart(cart.filter(i => i.barcode !== barcode)); return; }
+    setCart(cart.map(i => i.barcode === barcode ? { ...i, quantity: qty } : i));
+  };
+
+  const pay = () => {
+    const code = "FP" + Math.random().toString(36).substr(2, 6).toUpperCase();
+    const txn = { id: Date.now(), receiptCode: code, items: cart, total, paymentMethod, timestamp: new Date().toISOString(), verified: false };
+    setTransactions([txn, ...transactions]);
+    setProducts(products.map(p => {
+      const item = cart.find(i => i.barcode === p.barcode);
+      return item ? { ...p, stock: Math.max(0, p.stock - item.quantity) } : p;
+    }));
+    setCart([]);
+    setReceiptCode(code);
+    setPaymentMethod("");
+    setCustomerView("receipt");
+  };
+
+  const updateStock = (barcode, delta) => {
+    setProducts(products.map(p => p.barcode === barcode ? { ...p, stock: Math.max(0, p.stock + delta) } : p));
+  };
+
+  if (view === "selector") {
+    return h("div", { className: "min-h-screen bg-gradient-to-br from-blue-600 to-indigo-800 flex flex-col items-center justify-center p-6 text-white" },
+      h("div", { className: "text-6xl mb-4" }, "⚡"),
+      h("h1", { className: "text-4xl font-bold mb-2" }, "FlexPay"),
+      h("p", { className: "text-blue-100 mb-10 text-center" }, "Scan. Pay. Walk out. No queues."),
+      h("button", { onClick: () => { setView("customer"); setCustomerView("shop"); }, className: "w-full max-w-xs bg-white text-blue-700 font-semibold py-4 rounded-xl mb-4 shadow-lg" }, "🛍️ Shop as Customer"),
+      h("button", { onClick: () => setView("retail"), className: "w-full max-w-xs bg-blue-500 bg-opacity-40 border border-white/40 text-white font-semibold py-4 rounded-xl" }, "🏪 Retail Dashboard")
+    );
+  }
+
+  if (view === "customer") {
+    if (customerView === "receipt") {
+      return h("div", { className: "min-h-screen bg-gradient-to-br from-purple-50 to-pink-100 p-4 flex items-center" },
+        h("div", { className: "max-w-md mx-auto bg-white rounded-2xl shadow-lg p-6 text-center w-full" },
+          h("div", { className: "text-5xl mb-4" }, "✅"),
+          h("h2", { className: "text-2xl font-bold mb-1" }, "Payment Successful!"),
+          h("p", { className: "text-gray-500 mb-6" }, "Show this at security"),
+          h("div", { className: "bg-gray-50 border-2 border-dashed border-gray-300 rounded-xl p-6 mb-6" },
+            h("div", { className: "font-mono text-3xl font-bold mb-2" }, receiptCode),
+            h("div", { className: "h-14 bg-gradient-to-r from-black to-gray-700 rounded" })
+          ),
+          h("button", { onClick: () => setCustomerView("shop"), className: "w-full bg-blue-600 text-white py-3 rounded-xl font-semibold mb-3" }, "Start New Shop"),
+          h("button", { onClick: () => setView("selector"), className: "w-full bg-gray-100 text-gray-700 py-3 rounded-xl font-semibold" }, "Back to Home")
+        )
+      );
+    }
+    if (customerView === "payment") {
+      return h("div", { className: "min-h-screen bg-gradient-to-br from-green-50 to-emerald-100 p-4" },
+        h("div", { className: "max-w-md mx-auto bg-white rounded-2xl shadow-lg p-6" },
+          h("button", { onClick: () => setCustomerView("shop"), className: "text-gray-500 mb-4" }, "← Back"),
+          h("h2", { className: "text-xl font-bold mb-4" }, "Payment"),
+          h("div", { className: "bg-gray-50 rounded-xl p-4 mb-4 text-sm space-y-1" },
+            h("div", { className: "flex justify-between" }, h("span", null, "Subtotal"), h("span", null, "R" + subtotal.toFixed(2))),
+            h("div", { className: "flex justify-between" }, h("span", null, "VAT (15%)"), h("span", null, "R" + vat.toFixed(2))),
+            h("div", { className: "flex justify-between font-bold pt-1 border-t" }, h("span", null, "Total"), h("span", { className: "text-green-600" }, "R" + total.toFixed(2)))
+          ),
+          h("div", { className: "space-y-2 mb-4" },
+            ["Apple Pay", "Google Pay", "Credit Card", "Debit Card"].map(m =>
+              h("button", { key: m, onClick: () => setPaymentMethod(m), className: "w-full p-3 rounded-xl border-2 text-left font-medium " + (paymentMethod === m ? "border-green-500 bg-green-50" : "border-gray-200") }, m)
+            )
+          ),
+          paymentMethod && h("button", { onClick: pay, className: "w-full bg-green-600 text-white py-3 rounded-xl font-semibold" }, "Pay R" + total.toFixed(2))
+        )
+      );
+    }
+    return h("div", { className: "min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 p-4" },
+      h("div", { className: "max-w-md mx-auto" },
+        h("div", { className: "flex items-center justify-between mb-4" },
+          h("button", { onClick: () => setView("selector"), className: "text-gray-500" }, "← Home"),
+          h("h1", { className: "text-xl font-bold" }, "FlexPay")
+        ),
+        h("div", { className: "bg-white rounded-2xl shadow-lg p-6 mb-4 text-center" },
+          h("div", { className: "bg-gray-100 rounded-xl p-8 mb-4" },
+            scanning
+              ? h("div", null, h("div", { className: "text-4xl mb-2 animate-pulse" }, "📷"), h("div", { className: "text-blue-600 font-medium" }, "Scanning..."))
+              : h("div", null, h("div", { className: "text-4xl mb-2" }, "📷"), h("div", { className: "text-gray-500" }, "Tap to scan product"))
+          ),
+          h("button", { onClick: scanProduct, disabled: scanning, className: "w-full bg-blue-600 text-white py-3 rounded-xl font-semibold disabled:opacity-50" }, scanning ? "Scanning..." : "Scan Product")
+        ),
+        h("div", { className: "bg-white rounded-2xl shadow-lg p-6 mb-4" },
+          h("h2", { className: "font-semibold mb-3" }, `Your Cart (${cart.length})`),
+          cart.length === 0
+            ? h("p", { className: "text-gray-400 text-center py-6" }, "Cart is empty")
+            : cart.map(item =>
+                h("div", { key: item.barcode, className: "flex items-center justify-between py-2 border-b last:border-0" },
+                  h("div", null, h("div", { className: "font-medium text-sm" }, item.name), h("div", { className: "text-xs text-gray-500" }, "R" + item.price.toFixed(2))),
+                  h("div", { className: "flex items-center gap-2" },
+                    h("button", { onClick: () => updateQty(item.barcode, item.quantity - 1), className: "w-7 h-7 bg-red-100 text-red-600 rounded-full" }, "−"),
+                    h("span", { className: "w-5 text-center" }, item.quantity),
+                    h("button", { onClick: () => updateQty(item.barcode, item.quantity + 1), className: "w-7 h-7 bg-green-100 text-green-600 rounded-full" }, "+")
+                  )
+                )
+              )
+        ),
+        cart.length > 0 && h("div", { className: "bg-white rounded-2xl shadow-lg p-6" },
+          h("div", { className: "flex justify-between font-bold text-lg mb-4" }, h("span", null, "Total"), h("span", { className: "text-green-600" }, "R" + total.toFixed(2))),
+          h("button", { onClick: () => setCustomerView("payment"), className: "w-full bg-green-600 text-white py-3 rounded-xl font-semibold" }, "Proceed to Payment")
+        )
+      )
+    );
+  }
+
+  const today = new Date().toDateString();
+  const todayTxns = transactions.filter(t => new Date(t.timestamp).toDateString() === today);
+  const revenue = todayTxns.reduce((s, t) => s + t.total, 0);
+
+  return h("div", { className: "min-h-screen bg-gray-50 p-4" },
+    h("div", { className: "max-w-md mx-auto" },
+      h("div", { className: "flex items-center justify-between mb-4" },
+        h("button", { onClick: () => setView("selector"), className: "text-gray-500" }, "← Home"),
+        h("h1", { className: "text-xl font-bold" }, "Retail Dashboard")
+      ),
+      h("div", { className: "grid grid-cols-2 gap-3 mb-4" },
+        h("div", { className: "bg-white rounded-xl p-4 shadow" }, h("div", { className: "text-xs text-gray-500" }, "Today's Revenue"), h("div", { className: "text-2xl font-bold text-green-600" }, "R" + revenue.toFixed(2))),
+        h("div", { className: "bg-white rounded-xl p-4 shadow" }, h("div", { className: "text-xs text-gray-500" }, "Transactions"), h("div", { className: "text-2xl font-bold text-blue-600" }, todayTxns.length))
+      ),
+      h("div", { className: "bg-white rounded-xl p-4 shadow mb-4" },
+        h("h2", { className: "font-semibold mb-3" }, "Products & Stock"),
+        products.map(p =>
+          h("div", { key: p.barcode, className: "flex items-center justify-between py-2 border-b last:border-0" },
+            h("div", null, h("div", { className: "text-sm font-medium" }, p.name), h("div", { className: "text-xs text-gray-500" }, "R" + p.price.toFixed(2))),
+            h("div", { className: "flex items-center gap-2" },
+              h("button", { onClick: () => updateStock(p.barcode, -1), className: "w-7 h-7 bg-red-100 text-red-600 rounded-full" }, "−"),
+              h("span", { className: "w-8 text-center text-sm font-medium " + (p.stock < 10 ? "text-red-600" : "text-gray-700") }, p.stock),
+              h("button", { onClick: () => updateStock(p.barcode, 1), className: "w-7 h-7 bg-green-100 text-green-600 rounded-full" }, "+")
+            )
+          )
+        )
+      ),
+      h("div", { className: "bg-white rounded-xl p-4 shadow" },
+        h("h2", { className: "font-semibold mb-3" }, "Recent Transactions"),
+        transactions.length === 0
+          ? h("p", { className: "text-gray-400 text-center py-4 text-sm" }, "No transactions yet")
+          : transactions.slice(0, 5).map(t =>
+              h("div", { key: t.id, className: "flex justify-between py-2 border-b last:border-0 text-sm" },
+                h("span", { className: "font-mono text-gray-500" }, t.receiptCode),
+                h("span", { className: "font-medium" }, "R" + t.total.toFixed(2))
+              )
+            )
+      )
+    )
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(h(App));
+</script>
+</body>
+</html>
